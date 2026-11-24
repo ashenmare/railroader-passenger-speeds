@@ -1,0 +1,16 @@
+{
+  "identifier": "ashenmare/passenger-speeds",
+  "version": "0.1.1",
+  "name": "Passenger Speeds",
+  "author": "ashenmare",
+  "scope": "optional",
+  "assemblies": [
+    "PassengerSpeeds.dll"
+  ],
+  "dependencies": {
+    "required": [
+      "rr/game >=0.6.3"
+    ]
+  },
+  "description": "Passenger trains get higher speeds than freight on each track class. Settings in Preferences > Mods. Host only: in multiplayer only the host needs it."
+}
