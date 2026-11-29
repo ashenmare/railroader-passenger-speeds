@@ -32,7 +32,7 @@ namespace PassengerSpeeds
         private static Entry Slot(Car car)
         {
             if (Table.TryGetValue(car, out Entry e)) return e;
-            e = new Entry();
+            e = new Entry { Id = car.id };
             Table.Add(car, e);
             return e;
         }
@@ -40,7 +40,6 @@ namespace PassengerSpeeds
         private static Entry Recount(Car car, int now)
         {
             Entry mine = Slot(car);
-            bool was = mine.Pax, first = mine.Gen == 0;
             IntegrationSet set = car.set;
             int counted = 0, passengers = 0;
             if (set != null)
@@ -60,7 +59,10 @@ namespace PassengerSpeeds
                 }
             }
             bool pax = set != null && Logic.IsPassengerTrain(passengers, counted, Live.Threshold);
-            Stamp(mine, now, pax, counted, passengers);
+            // The classify line: once per train under each settings generation and again when the answer changes. Every car of the train is marked,
+            // so the next car asked does not write it again; nothing is marked while the log is off, so a log switched on later gets every train's line within the second.
+            bool say = DebugLog.On && Logic.ClassifyDue(mine.SaidGen, mine.SaidPax, Live.Gen, pax);
+            Stamp(mine, now, pax, counted, passengers, say);
             if (set != null)
             {
                 int cap = set.NumberOfCars + 1;
@@ -70,16 +72,20 @@ namespace PassengerSpeeds
                 {
                     Car c = set.NextCarConnected(ref i, Car.LogicalEnd.A, IntegrationSet.EnumerationCondition.Coupled, out stop);
                     if (c == null) break;
-                    if (!ReferenceEquals(c, car)) Stamp(Slot(c), now, pax, counted, passengers);
+                    if (!ReferenceEquals(c, car)) Stamp(Slot(c), now, pax, counted, passengers, say);
                 }
             }
-            if (DebugLog.On && (first || was != pax)) DebugLog.Event(Main.Id, "classify", "car", car.id, "cars", counted, "passengerCars", passengers, "percent", Logic.Percent(passengers, counted), "threshold", Live.Threshold, "passenger", pax);
+            if (DebugLog.On && say) DebugLog.Event(Main.Id, "classify", "car", car.id, "cars", counted, "passengerCars", passengers, "percent", Logic.Percent(passengers, counted), "threshold", Live.Threshold, "passenger", pax);
             return mine;
         }
 
-        private static void Stamp(Entry e, int now, bool pax, int counted, int passengers)
+        // said: the train's classify line is being written for this count. A changed answer forgets the car's limit lines, so a train that is a passenger train
+        // again has them written again.
+        private static void Stamp(Entry e, int now, bool pax, int counted, int passengers, bool said)
         {
+            if (e.Pax != pax) e.LogBits = 0;
             e.Stamp = now; e.Gen = Live.Gen; e.Pax = pax; e.Counted = counted; e.Passengers = passengers;
+            if (said) { e.SaidGen = Live.Gen; e.SaidPax = pax; }
         }
     }
 }

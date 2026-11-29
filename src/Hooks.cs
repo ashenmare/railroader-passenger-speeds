@@ -9,14 +9,16 @@ using Track;
 
 namespace PassengerSpeeds
 {
-    // Five patches. The leaf is a postfix on the game's one class-speed table; the three scopes say which calls of it belong to a passenger train:
+    // Five patches of its own and the shared car top speed channel's five (CarTopSpeed.cs). The leaf is a postfix on the game's one class-speed table; the three scopes say which calls of it belong to a passenger train:
     //  - AutoEngineerPlanner.Search (the lookahead walk; every Auto Engineer plan and route speed zone);
     //  - Car.ApplyCurvatureToModel (the damage and derail limit; without it a train planned at 60 on class 3 would be damaged at 43);
     //  - TrackConditionController.QueryTooltipTrack (the hover tooltip, for the selected car's train).
     // The fifth patch is not a scope: a prefix on TrackConditionController.CalculateWear (the wear of the track under one car) that scales the car's speed by freight / passenger figure of its
     // class, so a passenger train at its passenger speed is worn exactly as freight at the freight speed (both lookup terms); the class table inside CalculateWear stays the game's own, or the class term would be scaled twice.
+    // The car's own top speed is the channel's work: this mod gives its opinion of a passenger car (its class speed for the class of the car's condition) and the channel
+    // applies the highest opinion among the mods installed whenever the car's condition changes.
     // A scope is a prefix that sets the flag and a finalizer that clears it (a throw can't leave it on for the capacity and sign callers). All
-    // five bind or none do; three failures inside any hook, each less than ten minutes after the last, make one stand-down that drops every scope together (Live.Failed), until the next world.
+    // ten bind or none do; three failures inside any hook, each less than ten minutes after the last, make one stand-down that drops every scope together (Live.Failed), until the next world.
     // The host only: the planner and the damage check run only there, and a client's tooltip would show a limit nobody enforces.
     //
     // TrackConditionModel.GetMaxSpeedMphForClass(int trackClass) (internal static, in Railroader.dll as Game.Mow.TrackConditionModel): 56 bytes of IL,
@@ -25,6 +27,7 @@ namespace PassengerSpeeds
     // Car.ApplyCurvatureToModel(float dt) private instance: min(curve mph, class mph) is the limit above which DamageForSpeed and DerailmentForSpeedOnCurve act.
     // TrackConditionController.QueryTooltipTrack(TrackSegment, float) internal instance, returns (string, string); the track tooltip asks it.
     // TrackConditionController.CalculateWear(float velocityMphAbs, bool isDerailed, float tons, TrackSegment segment, Car car, float dt) private instance on a public class: the speed is used only by the wear lookup (the derailed branch reads no class); GetConditionImpliedClass(TrackSegment) is the public instance call it makes.
+    // Car.FinishSetup() is called once from Car.Setup for every car that is not a locomotive; it sets the public float Car.maxSpeedMph (Random.Range(75, 85), 75 to 84; not saved). The channel's other four targets: Car.UpdateMaterialsForCondition, Car.ApplyConditionDelta, Car.SetCondition, IntegrationSet.SortElements. TrainController.Cars is the live list.
     // StateManager.IsHost (Multiplayer.IsHost): the planner and the damage check run only on the host.
     internal static class Hooks
     {
@@ -37,8 +40,8 @@ namespace PassengerSpeeds
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool IsHost() => _hostProbe != null ? _hostProbe() : StateManager.IsHost;
 
-        // Finds the five methods and checks each can carry a patch. Null when all is well, else what is wrong.
-        // , C02, C03, C04, C08
+        // Finds the five methods of its own and the channel's five and checks each can carry a patch. Null when all is well, else what is wrong.
+        // , C02, C03, C04, C08, C09
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static string Resolve()
         {
@@ -73,6 +76,8 @@ namespace PassengerSpeeds
             if (wear == null || wear.IsStatic || wear.ReturnType != typeof(float) || !WearParams(wear)) return "TrackConditionController.CalculateWear(float, bool, float, TrackSegment, Car, float)";
             big = TooSmall(wear, "TrackConditionController.CalculateWear");
             if (big != null) return big;
+            string top = CarTopSpeedGame.Resolve();
+            if (top != null) return top;
             _leaf = leaf; _search = search; _curve = curve; _tip = tip; _wear = wear;
             return null;
         }
@@ -97,7 +102,7 @@ namespace PassengerSpeeds
         // Mono inlines a method under 20 bytes of IL, or one marked AggressiveInlining, so a patch on it might never be seen.
         internal static bool MayInline(int ilBytes, bool aggressive) => aggressive || ilBytes < 21;
 
-        // All five or none: a throw on a later one leaves the earlier on, and Main takes every patch off (UnpatchAll) before it logs.
+        // All ten or none: a throw on a later one leaves the earlier on, and Main takes every patch off (UnpatchAll) before it logs.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Patch(Harmony harmony)
         {
@@ -108,6 +113,7 @@ namespace PassengerSpeeds
             harmony.Patch(_curve, prefix: new HarmonyMethod(me, nameof(CarPrefix)), finalizer: new HarmonyMethod(me, nameof(ScopeFinalizer)));
             harmony.Patch(_tip, prefix: new HarmonyMethod(me, nameof(TipPrefix)), finalizer: new HarmonyMethod(me, nameof(ScopeFinalizer)));
             harmony.Patch(_wear, prefix: new HarmonyMethod(me, nameof(WearPrefix)));
+            CarTopSpeedGame.Patch(harmony);
         }
 
         // The leaf. Runs on every call of the game's class-speed function (the planner's every segment, the wear, the signs); outside a scope it is one
@@ -126,7 +132,7 @@ namespace PassengerSpeeds
                     if ((e.LogBits & bit) == 0)
                     {
                         e.LogBits |= bit;
-                        if (DebugLog.On) DebugLog.Event(Main.Id, "limit", "scope", Logic.ScopeName(Live.ScopeKind), "class", trackClass, "gameMph", __result, "passengerMph", mph);
+                        if (DebugLog.On) DebugLog.Event(Main.Id, "limit", "scope", Logic.ScopeName(Live.ScopeKind), "car", e.Id, "class", trackClass, "gameMph", __result, "passengerMph", mph);
                     }
                 }
                 __result = mph;
@@ -155,19 +161,65 @@ namespace PassengerSpeeds
                 if (b == 0) return;
                 int pm = Live.Mph[b], fm = Logic.FreightMph[b];
                 if (pm <= fm) return;
+                float asked = velocityMphAbs;
+                velocityMphAbs = velocityMphAbs * fm / pm;
+                // The wear line: the car, its speed as the game asked and as the wear lookup now gets it. The first time on a class, then once a minute per car.
                 if (DebugLog.On)
                 {
                     if (e.LogGen != Live.Gen) { e.LogGen = Live.Gen; e.LogBits = 0; }
-                    int bit = Logic.LogBit(Logic.ScopeWear, cls);
-                    if ((e.LogBits & bit) == 0)
+                    int bit = Logic.LogBit(Logic.ScopeWear, cls), now = Consist.Now();
+                    if (Logic.WearLogDue(e.LogBits, bit, now, e.WearLogMs))
                     {
-                        e.LogBits |= bit;
-                        if (DebugLog.On) DebugLog.Event(Main.Id, "limit", "scope", Logic.ScopeName(Logic.ScopeWear), "class", cls, "gameMph", fm, "passengerMph", pm);
+                        e.LogBits |= bit; e.WearLogMs = now;
+                        if (DebugLog.On) DebugLog.Event(Main.Id, "limit", "scope", Logic.ScopeName(Logic.ScopeWear), "car", e.Id, "class", cls, "gameMph", fm, "passengerMph", pm, "mph", asked, "wearMph", velocityMphAbs);
                     }
                 }
-                velocityMphAbs = velocityMphAbs * fm / pm;
             }
-            catch (Exception) { Failed(); }
+            catch (Exception) { Failed(); }   // the wear prefix's
+        }
+
+        // This mod's opinion of a car's top speed, for the shared channel: a passenger car (the mod's own test: a coach or a baggage car, never a locomotive or tender) gets
+        // the class speed for the class of its condition; any other car gets none.
+        internal static float? Opinion(Car car)
+        {
+            CarType t = car.CarType;
+            float v = Logic.CarTop(Logic.KindOf(t.IsLocomotive, t.IsTender, t.IsCoach, t.IsBaggage), CarTopSpeed.Band(car.Condition), Live.Mph);
+            return float.IsNaN(v) ? (float?)null : v;
+        }
+
+        private static readonly Func<Car, float?> OpinionFn = Opinion;
+
+        // The mod is on (or its class speeds changed): its opinion counts, and every car in the world is worked out again. False: the channel may never lower a car for this mod.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void JoinCarTop() => CarTopSpeedGame.Join(Main.Id, false, OpinionFn);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void LeaveCarTop() => CarTopSpeedGame.Leave(Main.Id);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void WorldCarTop() => CarTopSpeedGame.WorldLoaded();
+
+        // The car top speeds as they stand, for a debug log switched on in mid-session: the channel writes its cartop line only when a car's top
+        // speed changes, and by then every car was set long ago. One line for each car this mod has an opinion of (a coach or a baggage car) and for any other
+        // car that is not at the game's own roll (a tender behind its locomotive): the roll the channel remembers, the top speed now, and this mod's class speed
+        // for the car's condition (nan: none). A rare walk (the switch going on), so it may allocate. Returns the lines written.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int LogCarTops()
+        {
+            TrainController tc = TrainController.Shared;
+            if (tc == null || !DebugLog.On) return 0;
+            ConditionalWeakTable<object, float[]> known = CarTopSpeed.Cars();
+            int said = 0;
+            foreach (Car car in tc.Cars)
+            {
+                if ((object)car == null || car is BaseLocomotive) continue;
+                CarType t = car.CarType;
+                if (t.IsLocomotive) continue;
+                float want = Opinion(car) ?? float.NaN;
+                float roll = known.TryGetValue(car, out float[] rec) && rec != null && rec.Length > 0 ? rec[0] : float.NaN;
+                if (float.IsNaN(want) && (float.IsNaN(roll) || roll == car.maxSpeedMph)) continue;
+                if (DebugLog.On) DebugLog.Event(Main.Id, "cartop-now", "car", car.id, "type", t.ToString(), "condition", car.Condition, "roll", roll, "top", car.maxSpeedMph, "classMph", want);
+                said++;
+            }
+            return said;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

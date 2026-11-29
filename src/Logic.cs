@@ -23,6 +23,11 @@ namespace PassengerSpeeds
         // A class's passenger speed (class 1..5): at most 120 and at least the freight figure for that class (10, 25, 40, 60, 80; the floor is above any lower bound a plain range would have).
         internal static int ClampClassMph(int trackClass, int mph) { int v = mph > MaxMph ? MaxMph : mph; int f = FreightMph[trackClass]; return v < f ? f : v; }
 
+        // The passenger car's top speed (Car.maxSpeedMph, which the game rolls once per car when it is built: Random.Range(75, 85), so 75 to 84). The mod's opinion of a
+        // passenger car is its own class speed for the class of the car's condition (CarTopSpeed.Band, 1 to 7; classes 6 and 7 read class 5's), none (NaN) for any other car.
+        // The shared channel (CarTopSpeed.cs) takes the highest opinion among the mods installed, and never lets this mod's lower a car below the game's own roll.
+        internal static float CarTop(int kind, int band, int[] mph) => kind != Passenger ? float.NaN : mph[band < 1 ? 1 : band > 5 ? 5 : band];
+
         // The game's own buckets for a segment's posted class (TrackConditionModel.GetMaxSpeedMphForClass: <=1, 2, 3, 4, 5, above 5):
         // 1..5 for the five the mod has a column for, 0 for class 6 and up (left as the game has it).
         internal static int Bucket(int trackClass) => trackClass <= 1 ? 1 : trackClass <= 5 ? trackClass : 0;
@@ -63,6 +68,16 @@ namespace PassengerSpeeds
         // The bit for a limit line: scope 1..4 and class 0..7 (higher classes share 7).
         internal static int LogBit(int scope, int trackClass) => 1 << ((scope - 1) * 8 + (trackClass < 0 ? 0 : trackClass > 7 ? 7 : trackClass));
         internal static string ScopeName(int kind) => kind == ScopePlan ? "plan" : kind == ScopeCar ? "car" : kind == ScopeWear ? "wear" : "tooltip";
+
+        // The debug log proves each feature as it acts. Both tests are asked only while the log is on, and the marks they read move only
+        // when a line is written, so a log switched on in mid-session gets every line the first time the feature acts after that.
+        // A train's classify line: once under each settings generation, and again when the answer changes.
+        internal static bool ClassifyDue(int saidGen, bool saidPax, int gen, bool pax) => saidGen != gen || saidPax != pax;
+        // A car's wear line: the first time on a class, then once a minute (wall-clock ms; the unchecked difference survives the counter wrapping), so the log
+        // has the speeds of a train at its running speed and not only of the moment it started. The game's clock never runs slower than the wall's
+        // (its time multiplier is 1 or more), so this is at most one line per car per game minute.
+        internal const int WearLogEveryMs = 60000;
+        internal static bool WearLogDue(int bits, int bit, int nowMs, int lastMs) => (bits & bit) == 0 || unchecked(nowMs - lastMs) >= WearLogEveryMs;
     }
 
     // One consist's verdict as the cars of that consist remember it (every car of a coupled run shares the numbers, each holds its own object).
@@ -72,6 +87,10 @@ namespace PassengerSpeeds
         internal bool Pax;                // the verdict
         internal int Counted, Passengers; // the count it came from
         internal int LogBits, LogGen;     // which (scope, class) limit lines were written for this car under this settings generation: a repeat isn't written again
+        internal string Id;               // the car's id, for the log (set once, when the car is first seen)
+        internal int SaidGen;             // the settings generation its train's classify line was last written under (0: never), and the answer it gave
+        internal bool SaidPax;
+        internal int WearLogMs;           // when this car's wear line was last written (wall-clock ms)
     }
 
     // The live switches, game-free so the lifecycle can touch them. Statics survive a mod-set change, so OnModLoad and OnModUnload Reset them.
@@ -125,5 +144,7 @@ namespace PassengerSpeeds
         }
 
         internal static bool Active(bool host) => Patched && Enabled && !Down && host;
+        // The car top speed is not a host question (every machine works it out from the car's condition) and not the hooks' stand-down's either.
+        internal static bool TopOn => Patched && Enabled;
     }
 }

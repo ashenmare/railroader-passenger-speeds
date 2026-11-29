@@ -1,4 +1,4 @@
-// DebugLog.cs (Revision 2)
+// DebugLog.cs (Revision 3)
 // One debug log for every ashenmare mod: a switch, one file per game session, one line per decision. For a bug report: turn
 // it on, reproduce, send the file. Every mod that carries this file shares one switch and one file.
 //
@@ -44,6 +44,9 @@
 //     instead of the game's, set by a test. "session" string: yyyyMMdd-HHmmss of the first copy's load.
 //   - Revision 2 adds nothing to the slot and keeps the key and every shape. Revision 1 and 2 copies may share one slot (a mod
 //     rolled out later than another): Revision 2 raises "cfg"[1] (files kept) to 100000 so a Revision 1 writer stops deleting by count.
+//   - Revision 3 changes nothing in the slot, the lines or the switch: the on-switch file is written to a temp file beside it and moved into place
+//     (WriteFlag), never straight onto the live name, so a crash in the middle of the write cannot leave a half-written switch (every kept file is
+//     written that way). Revision 1, 2 and 3 copies may share one slot.
 //   - Readers ignore keys they don't know and treat a missing or mistyped key as absent, so a later revision can add keys.
 //   - A line is "HH:MM:SS.mmm [mod] event key=value ..." and the folder, file names and the .on file are as above.
 //   - Nothing else crosses between mods.
@@ -60,7 +63,7 @@ namespace PassengerSpeeds
 {
     internal static class DebugLog
     {
-        internal const int Revision = 2;
+        internal const int Revision = 3;
         private const string SlotKey = "ashenmare.debuglog.v1", Prefix = "ashenmare-debug-", Suffix = ".log", FlagName = "ashenmare-debug.on";
         private const long DefaultCap = 5L * 1024 * 1024;
         private const int DefaultKeep = 5, RaiseKeep = 100000, DefaultMaxQueue = 20000, MaxLine = 1000, MaxValue = 200, FlushMs = 250;
@@ -177,7 +180,7 @@ namespace PassengerSpeeds
                 try
                 {
                     string flag = Path.Combine(dir, FlagName);
-                    if (on) { Directory.CreateDirectory(dir); if (!File.Exists(flag)) File.WriteAllText(flag, "on\n"); }
+                    if (on) { Directory.CreateDirectory(dir); if (!File.Exists(flag)) WriteFlag(flag, "on\n"); }
                     else if (File.Exists(flag)) File.Delete(flag);
                 }
                 catch (Exception) { }
@@ -190,6 +193,22 @@ namespace PassengerSpeeds
         // ---- the folder ----
 
         // Mirrors Game.UserPaths.RailroaderDirectory (UserPaths.cs): -homedir <absolute path> else Documents/Railroader; then Logs.
+        // Revision 3: a kept file is never written straight onto its live name. The text goes to a temp file beside the target, which is then moved into place (replaced, if
+        // another copy made the target meanwhile); the temp is removed whatever happens. A failure leaves no target, as a failed write did before, and the caller ignores it.
+        private static void WriteFlag(string target, string text)
+        {
+            string temp = target + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, text);
+                if (File.Exists(target)) File.Replace(temp, target, null); else File.Move(temp, target);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { }
+            }
+        }
+
         private static string DirOf(Dictionary<string, object> slot)
         {
             if (slot.TryGetValue("dir", out object o) && o is string s && s.Length > 0) return s;
