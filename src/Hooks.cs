@@ -41,7 +41,6 @@ namespace PassengerSpeeds
         private static bool IsHost() => _hostProbe != null ? _hostProbe() : StateManager.IsHost;
 
         // Finds the five methods of its own and the channel's five and checks each can carry a patch. Null when all is well, else what is wrong.
-        // , C02, C03, C04, C08, C09
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static string Resolve()
         {
@@ -102,7 +101,7 @@ namespace PassengerSpeeds
         // Mono inlines a method under 20 bytes of IL, or one marked AggressiveInlining, so a patch on it might never be seen.
         internal static bool MayInline(int ilBytes, bool aggressive) => aggressive || ilBytes < 21;
 
-        // All ten or none: a throw on a later one leaves the earlier on, and Main takes every patch off (UnpatchAll) before it logs.
+        // All ten or none: a throw on a later one leaves the earlier on, and nothing is taken off: Main latches the group as failed, Live.Patched stays false and the hooks that did go on do nothing.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Patch(Harmony harmony)
         {
@@ -120,6 +119,7 @@ namespace PassengerSpeeds
         // flag read. Inside one it swaps in the passenger column. Parameter names are the game's own (Harmony matches them).
         internal static void LeafPostfix(int trackClass, ref int __result)
         {
+            if (!Live.Patched) return;
             if (!Live.Scoped) return;
             try
             {
@@ -141,9 +141,9 @@ namespace PassengerSpeeds
         }
 
         // The scopes. A prefix: set the flag when this car's train is a passenger train and the mod is live on the host; nothing else changes.
-        internal static void PlanPrefix(Car headCar) => Begin(headCar, Logic.ScopePlan);
-        internal static void CarPrefix(Car __instance) => Begin(__instance, Logic.ScopeCar);
-        internal static void TipPrefix() => Begin(null, Logic.ScopeTip);
+        internal static void PlanPrefix(Car headCar) { if (!Live.Patched) return; Begin(headCar, Logic.ScopePlan); }
+        internal static void CarPrefix(Car __instance) { if (!Live.Patched) return; Begin(__instance, Logic.ScopeCar); }
+        internal static void TipPrefix() { if (!Live.Patched) return; Begin(null, Logic.ScopeTip); }
 
         // The wear. A passenger train at its passenger speed is worn as freight at the freight speed: the car's speed is scaled by freight / passenger figure for the
         // segment's condition-implied class (the class the game's own line looks up), so both lookup terms, speed over the class figure and speed over the curve limit, are
@@ -151,6 +151,7 @@ namespace PassengerSpeeds
         // not a freight train. The host only, as everything here.
         internal static void WearPrefix(TrackConditionController __instance, ref float velocityMphAbs, bool isDerailed, TrackSegment segment, Car car)
         {
+            if (!Live.Patched) return;
             if (isDerailed) return;
             try
             {
@@ -243,6 +244,7 @@ namespace PassengerSpeeds
         // goes on to the game untouched (Harmony rethrows it).
         internal static void ScopeFinalizer()
         {
+            if (!Live.Patched) return;
             Live.Scoped = false; Live.ScopeEntry = null;
         }
 

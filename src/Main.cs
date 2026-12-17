@@ -30,7 +30,7 @@ namespace PassengerSpeeds
         internal int[] Table() => new[] { 0, class1Mph, class2Mph, class3Mph, class4Mph, class5Mph };
     }
 
-    // Railroader 0.6 entry point: five Harmony patches of its own (Hooks.cs), a per-car verdict (Consist.cs) and the shared car top speed channel (CarTopSpeed.cs).
+    // Railroader 0.6 entry point: five Harmony patches of its own (Hooks.cs), put on once per game process (PatchOnce.cs), a per-car verdict (Consist.cs) and the shared car top speed channel (CarTopSpeed.cs).
     //
     // The class-load rule: Mono loads every class a method names when it compiles that method, before the method's own try runs,
     // so the lifecycle methods name only the BCL, Harmony and the loader's types and this mod's game-free Settings, Logic, Live, Entry and CarTopSpeed.
@@ -40,7 +40,7 @@ namespace PassengerSpeeds
     // (map 2.18: OnModLoad at boot, OnWorldLoad after the restore, unloads in reverse order).
     public sealed class Main : IModEntryPoint, IWorldLifecycle
     {
-        internal const string Version = "0.1.5";
+        internal const string Version = "0.1.7";
         internal const string Id = "passenger-speeds";   // the debug log's name for this mod
         private const string HarmonyId = "ashenmare.passenger-speeds";
         private const string Name = "Passenger Speeds";
@@ -53,7 +53,8 @@ namespace PassengerSpeeds
 
         public void OnModLoad(IModContext context)
         {
-            // Assemblies never unload and statics survive a disable/enable: reset everything here.
+            // Assemblies never unload and statics survive a mod-set change: reset everything here. The hooks of an earlier load stay on; the master gate is off until this load is through.
+            Live.SetPatched(false);
             Log = context.Log;
             _ready = false;
             Live.Reset();
@@ -61,8 +62,7 @@ namespace PassengerSpeeds
             _settingsPath = settingsPath;
             Settings = LoadSettings(settingsPath);
             try { StartDebug(); } catch (Exception) { }
-            _harmony = new Harmony(HarmonyId);
-            try { _harmony.UnpatchAll(HarmonyId); } catch (Exception) { }   // no double patch
+            _harmony = new Harmony(HarmonyId);   // nothing is ever unpatched: the hooks go on once per game process (PatchOnce), a load and an unload only switch them
             string missing;
             try { missing = ResolveGame(); }
             catch (Exception e)
@@ -75,12 +75,21 @@ namespace PassengerSpeeds
                 Log.Warning(Name + " isn't available on this game version (not found: " + missing + "); it does nothing.");
                 return;
             }
-            try { PatchGame(_harmony); }
+            string held = null;
+            try
+            {
+                if (PatchOnce.Begin(HarmonyId, out held)) { PatchGame(_harmony); PatchOnce.Done(HarmonyId); }   // else already on from an earlier load: this one only switches them on
+            }
             catch (Exception e)
             {
-                try { _harmony.UnpatchAll(HarmonyId); } catch (Exception) { }
+                PatchOnce.Failed(HarmonyId);   // nothing is taken off: a hook that did go on is inert behind Live.Patched, and this load leaves it off
                 Log.Warning(Name + " isn't available on this game version (the hooks wouldn't go on: "
                             + PathClean.CleanText(e.ToString(), 4000) + "); it does nothing.");
+                return;
+            }
+            if (held != null)
+            {
+                Log.Warning(Name + " can't start (" + held + "); it does nothing until then.");
                 return;
             }
             _ready = true;
@@ -99,20 +108,20 @@ namespace PassengerSpeeds
             }
         }
 
-        // The off state first, so the hooks are inert from here; then the patches off, in their own try.
+        // The off state first, so the hooks are inert from here; then the work off. No hook is taken off: they stay on the game's methods, inert, until the game restarts.
         public void OnModUnload()
         {
+            Live.SetPatched(false);   // the master gate first
             bool was = _ready;
             Live.Reset();   // off first
             _ready = false;
             if (was) { try { if (DebugLog.On) DebugLog.Event(Id, "unload"); } catch (Exception) { } }   // so a log reads the cars going back against the mod leaving
             try { CarTopSpeed.Withdraw(Id); } catch (Exception) { }
-            if (was) { try { LeaveCarTop(); } catch (Exception) { } }   // every car is worked out again without this mod, before its patches go
+            if (was) { try { LeaveCarTop(); } catch (Exception) { } }   // every car is worked out again without this mod (its car top speed hooks stay, with no opinion behind them)
             try { DebugLog.Forget(Id); } catch (Exception) { }
             StopSettings();
-            try { _harmony?.UnpatchAll(HarmonyId); }
-            catch (Exception e) { Log?.Warning(Name + ": couldn't take its hooks off: " + PathClean.CleanText(e.Message)); }
-            _harmony = null;
+            _harmony = null;   // no hook is taken off
+            Log?.Info(Name + " unloaded; its hooks stay until the game restarts");
         }
 
         // After the save is restored: the latch and every remembered verdict start over.

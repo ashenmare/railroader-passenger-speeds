@@ -97,7 +97,10 @@ namespace PassengerSpeeds
     internal static class Live
     {
         internal const int MaxFailures = 3;
-        internal static bool Patched, Enabled = Logic.DefaultEnabled, Down;
+        // Patched is the master gate of the patch-once rule: false until a load has put the hooks in, set false first thing in OnModUnload and at the start of every
+        // load; every patch body in Hooks.cs tests it first, so an unloaded mod's hooks (which stay until the game restarts) do nothing.
+        internal static volatile bool Patched;
+        internal static bool Enabled = Logic.DefaultEnabled, Down;
         internal static int Threshold = Logic.DefaultThreshold;
         internal static readonly int[] Mph = new int[6];
         internal static int Gen, Failures, LastFailureMs;

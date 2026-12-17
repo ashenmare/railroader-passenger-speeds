@@ -2,7 +2,7 @@
 
 **Nexus Mods** https://www.nexusmods.com/railroader/mods/2342
 
-This is the source of Passenger Speeds 0.1.5. The ready-made zip is on the Nexus page.
+This is the source of Passenger Speeds 0.1.7. The ready-made zip is on the Nexus page.
 
 Passenger trains get higher speed limits than freight on each track class, as on real railroads (FRA 49 CFR 213.9). The game has one speed per track class for every train, and with this mod a passenger train uses its own column.
 
@@ -53,13 +53,17 @@ Only the host needs it. The host plans and judges the trains, and the host's too
 
 The mod looks up every game member it needs when it loads. If one is missing it patches nothing and says so once in Player.log, and the game runs as before. If its hooks fail three times in a row, each less than ten minutes after the last, it stands down until the next world load.
 
+## Changing mods in manage mods
+
+When you tick or untick any mod and press Apply, the game unloads and loads every mod again. Passenger Speeds does not take its hooks out of the game when that happens: taking them out and putting them back while the game runs is what crashed other mods. It hooks in once when the game starts, and an unload only switches the hooks off, so unticking it gives you the game's own speeds at once, and ticking it again switches them back on. The hooks themselves stay until you restart the game. Player.log says "Passenger Speeds unloaded; its hooks stay until the game restarts" when it unloads. If you delete the mod's folder, restart the game to clear it.
+
 ## Debug log
 
 Turn on Debug log in Preferences > Mods, reproduce the problem, and send the newest ashenmare-debug-*.log from Documents/Railroader/Logs with your report. It holds the settings, each train's count and answer, the limits used and the car each one was used for, the speed a passenger car's track wear was worked out at, and the passenger cars' top speeds. You can switch it on in the middle of a session and it starts with the settings and the top speeds as they are. The switch is one for all of our mods that have it, so the row here also shows on when you turned the log on in another of them. No names or paths.
 
 ## Install
 
-Unzip so the PassengerSpeeds folder sits in Documents/Railroader/Mods, turn on Allow DLL Mods in Preferences > Features (Experimental section), then tick it in Main menu > Mods > Manage Mods. To update, unzip over the old folder. To remove it, untick it or delete the folder. Nothing is written into your saves.
+Unzip so the PassengerSpeeds folder sits in Documents/Railroader/Mods, turn on Allow DLL Mods in Preferences > Features (Experimental section), then tick it in Main menu > Mods > Manage Mods. To update, unzip over the old folder. To remove it, untick it (restart the game to clear its hooks) or delete the folder. Nothing is written into your saves.
 
 ## Changes
 0.1.0: First release.
@@ -68,6 +72,8 @@ Unzip so the PassengerSpeeds folder sits in Documents/Railroader/Mods, turn on A
 0.1.3: Changed: a tender behind a steam locomotive takes the locomotive's top speed, so steam freight can run a little slower. Changed: updated settings menu.
 0.1.4: Fixed: a crash can no longer leave a broken debug switch file.
 0.1.5: Fixed: the Debug log setting always shows whether the log is on, and saving another setting no longer switches the log off. Changed: the debug log says more (the car behind each limit, the speed a car's track wear was worked out at, each train's count as soon as the log is on, and the passenger cars' top speeds when the log is switched on).
+0.1.6: Changed: changing mods in Manage Mods no longer unhooks and rehooks this mod; it hooks in once when the game starts, and unticking it only switches it off, ticking it again switches it back on.
+0.1.7: Changed: the 0.1.6 entry above says what the mod does now, not that a problem is gone.
 
 ## Building
 
